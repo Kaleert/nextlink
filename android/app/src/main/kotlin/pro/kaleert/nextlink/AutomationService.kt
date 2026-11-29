@@ -200,6 +200,7 @@ class AutomationService : Service() {
         runCatching {
             val port = plan.optJSONObject("tunnel")?.optInt("httpPort", 10809) ?: 10809
             val url = java.net.URL(plan.optString("probeUrl", "https://www.gstatic.com/generate_204"))
+            LocalProxyAccess.installHttpAuthenticator(port)
             val conn = url.openConnection(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", port))) as HttpURLConnection
             try { conn.connectTimeout = 4000; conn.readTimeout = 4000; conn.instanceFollowRedirects = true; conn.responseCode in 200..399 } finally { conn.disconnect() }
         }.getOrDefault(false)

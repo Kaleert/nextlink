@@ -9,6 +9,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class SettingsState {
+  static const defaultPingUrl = 'https://www.gstatic.com/generate_204';
+  static const _legacyPingUrl = 'http://www.gstatic.com/generate_204';
+
   // === ИНТЕРФЕЙС ===
   final String language;
   final double uiScale;
@@ -161,7 +164,7 @@ class SettingsState {
     this.userAgent = 'Happ/2.4.0',
     this.subSortMode = 'sorting_none',
     this.pingType = 'via Proxy',
-    this.pingUrl = 'http://www.gstatic.com/generate_204',
+    this.pingUrl = defaultPingUrl,
     this.xrayUrl = '',
     this.singboxUrl = '',
     this.awgUrl = '',
@@ -312,7 +315,11 @@ class SettingsState {
         : map['userAgent'],
     subSortMode: map['subSortMode'] ?? 'sorting_none',
     pingType: map['pingType'] ?? 'via Proxy',
-    pingUrl: map['pingUrl'] ?? 'http://www.gstatic.com/generate_204',
+    pingUrl: switch (map['pingUrl']) {
+      final String url when url.trim().isNotEmpty && url != _legacyPingUrl =>
+        url,
+      _ => defaultPingUrl,
+    },
     xrayUrl: map['xrayUrl'] ?? '',
     singboxUrl: map['singboxUrl'] ?? '',
     awgUrl: map['awgUrl'] ?? '',

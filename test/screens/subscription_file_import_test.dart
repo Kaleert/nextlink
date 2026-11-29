@@ -55,9 +55,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byIcon(Icons.add_rounded));
     await tester.pumpAndSettle();
-    await tester.tap(
-      find.text('Import .conf / .json (WireGuard, WARP, AmneziaWG)'),
-    );
+    await tester.tap(find.text('Import .txt / .json / .conf'));
     await tester.pumpAndSettle();
     final key = base64Encode(List.filled(32, 7));
     file.complete({

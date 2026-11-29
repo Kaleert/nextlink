@@ -23,8 +23,9 @@ def check_apk(path: Path, abi: str, flavor: str) -> list[str]:
             native = [n for n in names if n.startswith(f"lib/{other}/")]
             if native:
                 errors.append(f"unexpected ABI {other} ({len(native)} native files)")
-        if f"lib/{abi}/libflutter.so" not in names:
-            errors.append(f"missing Flutter runtime for {abi}")
+        for name in ("libflutter.so", "libapp.so", "libgojni.so"):
+            if f"lib/{abi}/{name}" not in names:
+                errors.append(f"missing lib/{abi}/{name}")
         if flavor == "shadow":
             for name in CORE_NAMES:
                 item = f"lib/{abi}/{name}"

@@ -909,6 +909,28 @@ class SingBoxConfigBuilder extends ConfigBuilder {
     final security = stream['security'] ?? 'none';
     final Map<String, dynamic> base = {"tag": "proxy"};
 
+    if (protocol == 'socks' || protocol == 'http') {
+      final servers = xray['settings']?['servers'] as List?;
+      final server = servers?.firstOrNull as Map?;
+      final user = (server?['users'] as List?)?.firstOrNull as Map?;
+      final tls = stream['tlsSettings'] as Map?;
+      return {
+        'type': protocol,
+        'tag': xray['tag'] ?? 'proxy',
+        'server': server?['address'] ?? proxy.address,
+        'server_port': server?['port'] ?? proxy.port,
+        if (protocol == 'socks') 'version': '5',
+        if (user != null) 'username': user['user'],
+        if (user != null) 'password': user['pass'],
+        if (security == 'tls')
+          'tls': {
+            'enabled': true,
+            if (tls?['serverName'] != null) 'server_name': tls!['serverName'],
+            if (tls?['allowInsecure'] == true) 'insecure': true,
+          },
+      };
+    }
+
     if (protocol == 'hysteria2' || protocol == 'hysteria') {
       final stngs = xray['settings'] ?? {};
       final tls = stream['tlsSettings'] ?? {};

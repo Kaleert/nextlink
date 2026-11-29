@@ -149,7 +149,7 @@ class SubscriptionNotifier extends StateNotifier<List<Subscription>> {
     final settings = _ref.read(settingsProvider);
     final headers = <String, String>{
       'User-Agent': settings.userAgent.trim().isEmpty
-          ? 'NextLink/1.0.0-beta+4'
+          ? 'NextLink/1.1.0+5'
           : settings.userAgent.trim(),
       'Accept': 'application/json, text/plain, */*',
       'X-Device-OS': Platform.isAndroid ? 'Android' : Platform.operatingSystem,

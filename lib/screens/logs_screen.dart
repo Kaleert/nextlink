@@ -19,6 +19,7 @@ import '../core/providers/chains_provider.dart';
 import '../core/models/proxies/proxy_config.dart';
 import '../core/models/theme_config.dart';
 import '../core/utils/ping_utils.dart';
+import '../core/utils/local_proxy_access.dart';
 import '../core/utils/ansi_parser.dart';
 import '../core/utils/log_files.dart';
 import '../shared/widgets/custom_notification.dart';
@@ -325,56 +326,41 @@ class _LogsScreenState extends ConsumerState<LogsScreen>
         }
       } else {
         final uri = _targetUri(targetText);
-        final nativeCurl =
+        const vpnChannel = MethodChannel('pro.kaleert.nextlink/vpn');
+        final running =
             Platform.isAndroid &&
-            await const MethodChannel('pro.kaleert.nextlink/vpn')
-                    .invokeMethod<bool>('hasNativeCurl') ==
-                true;
+            await vpnChannel.invokeMethod<bool>('isRunning') == true;
+        final nativeCurl =
+            selectedServer == null &&
+            !running &&
+            Platform.isAndroid &&
+            await vpnChannel.invokeMethod<bool>('hasNativeCurl') == true;
         if (nativeCurl) {
-          Future<HttpProbeResult> execute(int? proxyPort) async {
-            final result = await const MethodChannel('pro.kaleert.nextlink/vpn')
-                .invokeMapMethod<String, dynamic>('runNetworkDiagnostic', {
-                  'tool': 'curl',
-                  'host': uri.toString(),
-                  'args': arguments,
-                  'timeoutSeconds': 90,
-                  'requestId': _diagnosticRequestId,
-                  if (proxyPort != null) 'proxyPort': proxyPort,
-                });
-            if (!_streamedDiagnostic)
-              _appendDiagnostic(result?['output']?.toString() ?? '');
-            _appendDiagnostic(
-              '\ncurl: код завершения ${result?['exitCode']}\n',
-            );
-            return const HttpProbeResult(
-              statusCode: 0,
-              latencyMs: 0,
-              body: '',
-              headers: {},
-            );
+          final result = await vpnChannel.invokeMapMethod<String, dynamic>(
+            'runNetworkDiagnostic',
+            {
+              'tool': 'curl',
+              'host': uri.toString(),
+              'args': arguments,
+              'timeoutSeconds': 90,
+              'requestId': _diagnosticRequestId,
+            },
+          );
+          if (!_streamedDiagnostic) {
+            _appendDiagnostic(result?['output']?.toString() ?? '');
           }
-
-          if (selectedServer != null) {
-            await PingUtils.httpRequestViaConfig(
-              server: selectedServer,
-              settings: settings,
-              uri: uri,
-              withReadyProxy: (port) => execute(port),
-            );
-          } else {
-            final running =
-                await const MethodChannel('pro.kaleert.nextlink/vpn')
-                    .invokeMethod<bool>('isRunning') ==
-                true;
-            await execute(running ? settings.httpPort : null);
-          }
+          _appendDiagnostic('\ncurl: код завершения ${result?['exitCode']}\n');
         } else {
           _appendDiagnostic(
-            'Системный curl отсутствует; используется HTTP-клиент с ограниченным набором параметров.\n',
+            '${AppLocalizations.text(context, 'Используется встроенный HTTP-клиент.')}\n',
           );
           final curlOptions = _parseCurlOptions(arguments);
           final result = selectedServer == null
-              ? await _httpRequestCurrentVpn(uri, curlOptions)
+              ? await _httpRequestCurrentVpn(
+                  uri,
+                  curlOptions,
+                  proxyPort: running ? settings.httpPort : null,
+                )
               : await PingUtils.httpRequestViaConfig(
                   server: selectedServer,
                   settings: settings,
@@ -721,14 +707,16 @@ class _LogsScreenState extends ConsumerState<LogsScreen>
 
   Future<HttpProbeResult> _httpRequestCurrentVpn(
     Uri uri,
-    _CurlOptions options,
-  ) async {
+    _CurlOptions options, {
+    int? proxyPort,
+  }) async {
     final client = HttpClient()..connectionTimeout = options.timeout;
     if (options.allowBadCertificate) {
       client.badCertificateCallback = (_certificate, _host, _port) => true;
     }
     final stopwatch = Stopwatch()..start();
     try {
+      if (proxyPort != null) await useLocalHttpProxy(client, proxyPort);
       final request = await client
           .openUrl(options.method, uri)
           .timeout(options.timeout);

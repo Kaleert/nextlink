@@ -1,3 +1,4 @@
+import '../shared/widgets/proxy_import_protocol_dialog.dart';
 import 'qr_import_screen.dart';
 import 'config_share_sheet.dart';
 import '../core/utils/config_share_payload.dart';
@@ -588,7 +589,15 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
       context,
       AppLocalizations.text(context, "Импортирую конфигурации…"),
     );
-    final configs = ProxyParser.parseSubscription(text);
+    final needsProtocol = ProxyParser.hasSchemeLessProxies(text);
+    final protocol = needsProtocol
+        ? await chooseProxyImportProtocol(context)
+        : null;
+    if (!mounted || (needsProtocol && protocol == null)) return;
+    final configs = ProxyParser.parseSubscription(
+      text,
+      bareProxyProtocol: protocol,
+    );
     if (configs.isEmpty)
       throw const FormatException('В файле нет поддерживаемых конфигураций');
     final added = await ref
@@ -673,10 +682,7 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                           if (raw == null || !mounted) return;
                           try {
                             final text = ConfigSharePayload.decodeQr(raw);
-                            final uri = Uri.tryParse(text);
-                            if (uri != null &&
-                                ['https', 'http'].contains(uri.scheme) &&
-                                uri.host.isNotEmpty) {
+                            if (ProxyParser.isSubscriptionLink(text)) {
                               CustomNotification.show(
                                 this.context,
                                 AppLocalizations.text(
@@ -732,8 +738,7 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                             );
                             return;
                           }
-                          if (text.startsWith('http://') ||
-                              text.startsWith('https://')) {
+                          if (ProxyParser.isSubscriptionLink(text)) {
                             try {
                               CustomNotification.show(
                                 context,
@@ -769,7 +774,18 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                           } catch (e) {
                             CustomNotification.show(
                               context,
-                              '${loc.translate('parse_error').replaceFirst('$e', '')}$e',
+                              AppLocalizations.text(
+                                context,
+                                'Ошибка импорта: {0}',
+                                args: [
+                                  e is FormatException
+                                      ? AppLocalizations.text(
+                                          context,
+                                          e.message,
+                                        )
+                                      : e,
+                                ],
+                              ),
                               isError: true,
                             );
                           }
@@ -805,7 +821,7 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                       const SizedBox(height: 8),
                       _buildAddOption(
                         Icons.file_open_rounded,
-                        'Импорт .conf / .json (WireGuard, WARP, AmneziaWG)',
+                        'Импорт .txt / .json / .conf',
                         () async {
                           Navigator.pop(menuContext);
                           try {

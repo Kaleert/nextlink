@@ -14,9 +14,11 @@ class ApkVerificationTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.apk = Path(self.temp.name) / 'test.apk'
 
-    def create(self, shadow=False, include_awg=True, other_abi=False):
+    def create(self, shadow=False, include_awg=True, other_abi=False, include_bridge=True):
         with zipfile.ZipFile(self.apk, 'w') as out:
-            out.writestr('lib/arm64-v8a/libflutter.so', b'\x7fELF' + b'x' * 1024)
+            for name in ('libflutter.so', 'libapp.so', 'libgojni.so'):
+                if name != 'libgojni.so' or include_bridge:
+                    out.writestr('lib/arm64-v8a/' + name, b'\x7fELF' + b'x' * 1024)
             if other_abi:
                 out.writestr('lib/x86_64/libflutter.so', b'\x7fELF')
             if shadow:
@@ -29,6 +31,11 @@ class ApkVerificationTests(unittest.TestCase):
     def test_original_without_preloaded_components(self):
         self.create()
         self.assertEqual([], check_apk(self.apk, 'arm64-v8a', 'original'))
+
+    def test_rejects_missing_tun_bridge(self):
+        self.create(include_bridge=False)
+        self.assertIn('missing lib/arm64-v8a/libgojni.so',
+                      check_apk(self.apk, 'arm64-v8a', 'original'))
 
     def test_shadow_complete(self):
         self.create(shadow=True)

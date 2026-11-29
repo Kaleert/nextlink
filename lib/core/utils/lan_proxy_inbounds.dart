@@ -1,7 +1,7 @@
 import '../providers/settings_provider.dart';
 
 /// LAN clients have their own authenticated HTTP listener. The TUN bridge and
-/// diagnostics always use private loopback listeners without authentication.
+/// diagnostics use separate loopback listeners authenticated by the Android runner.
 class LanProxyInbounds {
   static void validate(SettingsState s) {
     if (s.lanPort < 1 || s.lanPort > 65535)

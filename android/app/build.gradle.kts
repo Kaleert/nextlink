@@ -39,12 +39,16 @@ android {
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
+        // Split APK versionCodes also include Flutter's ABI offset.
+        buildConfigField("int", "RELEASE_BUILD_NUMBER", flutter.versionCode.toString())
         versionName = flutter.versionName
     }
 
     packaging {
         jniLibs { useLegacyPackaging = true }
     }
+
+    buildFeatures { buildConfig = true }
 
     flavorDimensions += "distribution"
     productFlavors {

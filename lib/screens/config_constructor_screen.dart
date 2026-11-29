@@ -17,6 +17,8 @@ import '../core/models/proxies/vmess_config.dart';
 import '../core/models/proxies/hy2_config.dart';
 import '../core/models/proxies/trojan_config.dart';
 import '../core/models/proxies/ss_config.dart';
+import '../core/models/proxies/forward_proxy_config.dart';
+import '../shared/widgets/custom_notification.dart';
 
 class ConfigConstructorScreen extends ConsumerStatefulWidget {
   final ProxyConfig? initialConfig;
@@ -34,6 +36,12 @@ class _ConfigConstructorScreenState
   String selectedTls = 'none';
   String selectedFlow = 'none'; // ДОБАВИЛИ СТЕЙТ ДЛЯ FLOW
 
+  ForwardProxyProtocol? get _forwardProtocol => ForwardProxyProtocol.values
+      .where((kind) => kind.label == selectedProtocol)
+      .firstOrNull;
+
+  final _usernameCtrl = TextEditingController();
+  final _proxyPasswordCtrl = TextEditingController();
   final _nameCtrl = TextEditingController();
   final _addrCtrl = TextEditingController();
   final _portCtrl = TextEditingController();
@@ -57,7 +65,11 @@ class _ConfigConstructorScreenState
       _addrCtrl.text = conf.address;
       _portCtrl.text = conf.port.toString();
 
-      if (conf is VlessConfig) {
+      if (conf is ForwardProxyConfig) {
+        selectedProtocol = conf.kind.label;
+        _usernameCtrl.text = conf.username;
+        _proxyPasswordCtrl.text = conf.password;
+      } else if (conf is VlessConfig) {
         selectedProtocol = 'VLESS';
         _uuidCtrl.text = conf.uuid;
         selectedNetwork =
@@ -137,6 +149,8 @@ class _ConfigConstructorScreenState
 
   @override
   void dispose() {
+    _usernameCtrl.dispose();
+    _proxyPasswordCtrl.dispose();
     _nameCtrl.dispose();
     _addrCtrl.dispose();
     _portCtrl.dispose();
@@ -306,6 +320,9 @@ class _ConfigConstructorScreenState
                                         'Trojan',
                                         'Shadowsocks',
                                         'Hysteria2',
+                                        ...ForwardProxyProtocol.values.map(
+                                          (kind) => kind.label,
+                                        ),
                                       ],
                                       selectedProtocol,
                                       (v) =>
@@ -338,7 +355,7 @@ class _ConfigConstructorScreenState
                                     ),
                                     _buildInput(
                                       loc.translate('port'),
-                                      '443',
+                                      '${_forwardProtocol?.defaultPort ?? 443}',
                                       theme,
                                       isNumber: true,
                                       controller: _portCtrl,
@@ -361,6 +378,25 @@ class _ConfigConstructorScreenState
                                     "Column · config_constructor_screen.dart",
                                 child: Column(
                                   children: [
+                                    if (_forwardProtocol != null) ...[
+                                      _buildInput(
+                                        'Имя пользователя',
+                                        '',
+                                        theme,
+                                        controller: _usernameCtrl,
+                                      ),
+                                      const Divider(
+                                        color: Colors.white10,
+                                        height: 1,
+                                      ),
+                                      _buildInput(
+                                        loc.translate('password'),
+                                        '',
+                                        theme,
+                                        controller: _proxyPasswordCtrl,
+                                        obscureText: true,
+                                      ),
+                                    ],
                                     if (selectedProtocol == 'VLESS' ||
                                         selectedProtocol == 'VMess') ...[
                                       _buildInput(
@@ -419,184 +455,192 @@ class _ConfigConstructorScreenState
                             ).animate().fade(delay: 150.ms).slideX(begin: 0.1),
                             const SizedBox(height: 24),
 
-                            _buildSectionHeader(
-                              loc.translate('transport_settings'),
-                              theme,
-                            ),
-                            _buildGlassCard(
-                              theme: theme,
-                              child: ThemeRegion.auto(
-                                id: "widget_config_constructor_screen_12",
-                                label:
-                                    "Column · config_constructor_screen.dart",
-                                child: Column(
-                                  children: [
-                                    _buildDropdown(
-                                      'Сеть (Network)',
-                                      [
-                                        'tcp',
-                                        'kcp',
-                                        'ws',
-                                        'http',
-                                        'grpc',
-                                        'quic',
-                                        'xhttp',
-                                        'splithttp',
-                                        'httpupgrade',
-                                        'raw',
-                                      ],
-                                      selectedNetwork,
-                                      (v) =>
-                                          setState(() => selectedNetwork = v!),
-                                      theme,
-                                    ),
-
-                                    if (selectedNetwork == 'ws') ...[
-                                      const Divider(
-                                        color: Colors.white10,
-                                        height: 1,
-                                      ),
-                                      _buildInput(
-                                        'Path',
-                                        '/stream',
-                                        theme,
-                                        controller: _pathCtrl,
-                                      ),
-                                      const Divider(
-                                        color: Colors.white10,
-                                        height: 1,
-                                      ),
-                                      _buildInput(
-                                        'Host',
-                                        'example.com',
-                                        theme,
-                                        controller: _hostCtrl,
-                                      ),
-                                    ],
-                                    if (selectedNetwork == 'grpc') ...[
-                                      const Divider(
-                                        color: Colors.white10,
-                                        height: 1,
-                                      ),
-                                      _buildInput(
-                                        'ServiceName',
-                                        'GrpcService',
-                                        theme,
-                                        controller: _serviceNameCtrl,
-                                      ),
-                                    ],
-                                    if (selectedNetwork == 'xhttp' ||
-                                        selectedNetwork == 'splithttp' ||
-                                        selectedNetwork == 'httpupgrade') ...[
-                                      const Divider(
-                                        color: Colors.white10,
-                                        height: 1,
-                                      ),
-                                      _buildInput(
-                                        'Path',
-                                        '/stream',
-                                        theme,
-                                        controller: _pathCtrl,
-                                      ),
-                                      const Divider(
-                                        color: Colors.white10,
-                                        height: 1,
-                                      ),
-                                      _buildInput(
-                                        'Host',
-                                        'example.com',
-                                        theme,
-                                        controller: _hostCtrl,
-                                      ),
-                                    ],
-                                  ],
-                                ),
+                            if (_forwardProtocol == null) ...[
+                              _buildSectionHeader(
+                                loc.translate('transport_settings'),
+                                theme,
                               ),
-                            ).animate().fade(delay: 200.ms).slideX(begin: 0.1),
-                            const SizedBox(height: 24),
-
-                            _buildSectionHeader(
-                              loc.translate('security_settings'),
-                              theme,
-                            ),
-                            _buildGlassCard(
-                              theme: theme,
-                              child: ThemeRegion.auto(
-                                id: "widget_config_constructor_screen_13",
-                                label:
-                                    "Column · config_constructor_screen.dart",
-                                child: Column(
-                                  children: [
-                                    _buildDropdown(
-                                      'TLS Тип',
-                                      ['none', 'tls', 'reality'],
-                                      selectedTls,
-                                      (v) => setState(() => selectedTls = v!),
-                                      theme,
-                                    ),
-
-                                    if (selectedTls != 'none') ...[
-                                      const Divider(
-                                        color: Colors.white10,
-                                        height: 1,
-                                      ),
-                                      _buildInput(
-                                        'SNI (Server Name)',
-                                        'yahoo.com',
-                                        theme,
-                                        controller: _sniCtrl,
-                                      ),
-                                      const Divider(
-                                        color: Colors.white10,
-                                        height: 1,
-                                      ),
+                              _buildGlassCard(
+                                theme: theme,
+                                child: ThemeRegion.auto(
+                                  id: "widget_config_constructor_screen_12",
+                                  label:
+                                      "Column · config_constructor_screen.dart",
+                                  child: Column(
+                                    children: [
                                       _buildDropdown(
-                                        'TLS Fingerprint',
-                                        ['chrome', 'firefox', 'ios', 'random'],
-                                        _normalizedFingerprint,
-                                        (v) =>
-                                            setState(() => _fpCtrl.text = v!),
+                                        'Сеть (Network)',
+                                        [
+                                          'tcp',
+                                          'kcp',
+                                          'ws',
+                                          'http',
+                                          'grpc',
+                                          'quic',
+                                          'xhttp',
+                                          'splithttp',
+                                          'httpupgrade',
+                                          'raw',
+                                        ],
+                                        selectedNetwork,
+                                        (v) => setState(
+                                          () => selectedNetwork = v!,
+                                        ),
                                         theme,
                                       ),
-                                    ],
 
-                                    if (selectedTls == 'reality') ...[
-                                      const Divider(
-                                        color: Colors.white10,
-                                        height: 1,
-                                      ),
-                                      _buildInput(
-                                        'Public Key',
-                                        'pbk_key_here',
-                                        theme,
-                                        controller: _pbkCtrl,
-                                      ),
-                                      const Divider(
-                                        color: Colors.white10,
-                                        height: 1,
-                                      ),
-                                      // ТЕПЕРЬ СВЯЗАНО С КОНТРОЛЛЕРАМИ
-                                      _buildInput(
-                                        'Short ID',
-                                        'short_id_here',
-                                        theme,
-                                        controller: _sidCtrl,
-                                      ),
-                                      const Divider(
-                                        color: Colors.white10,
-                                        height: 1,
-                                      ),
-                                      _buildInput(
-                                        'Spider X',
-                                        '/',
-                                        theme,
-                                        controller: _spxCtrl,
-                                      ),
+                                      if (selectedNetwork == 'ws') ...[
+                                        const Divider(
+                                          color: Colors.white10,
+                                          height: 1,
+                                        ),
+                                        _buildInput(
+                                          'Path',
+                                          '/stream',
+                                          theme,
+                                          controller: _pathCtrl,
+                                        ),
+                                        const Divider(
+                                          color: Colors.white10,
+                                          height: 1,
+                                        ),
+                                        _buildInput(
+                                          'Host',
+                                          'example.com',
+                                          theme,
+                                          controller: _hostCtrl,
+                                        ),
+                                      ],
+                                      if (selectedNetwork == 'grpc') ...[
+                                        const Divider(
+                                          color: Colors.white10,
+                                          height: 1,
+                                        ),
+                                        _buildInput(
+                                          'ServiceName',
+                                          'GrpcService',
+                                          theme,
+                                          controller: _serviceNameCtrl,
+                                        ),
+                                      ],
+                                      if (selectedNetwork == 'xhttp' ||
+                                          selectedNetwork == 'splithttp' ||
+                                          selectedNetwork == 'httpupgrade') ...[
+                                        const Divider(
+                                          color: Colors.white10,
+                                          height: 1,
+                                        ),
+                                        _buildInput(
+                                          'Path',
+                                          '/stream',
+                                          theme,
+                                          controller: _pathCtrl,
+                                        ),
+                                        const Divider(
+                                          color: Colors.white10,
+                                          height: 1,
+                                        ),
+                                        _buildInput(
+                                          'Host',
+                                          'example.com',
+                                          theme,
+                                          controller: _hostCtrl,
+                                        ),
+                                      ],
                                     ],
-                                  ],
+                                  ),
                                 ),
+                              ).animate().fade(delay: 200.ms).slideX(begin: 0.1),
+                              const SizedBox(height: 24),
+
+                              _buildSectionHeader(
+                                loc.translate('security_settings'),
+                                theme,
                               ),
-                            ).animate().fade(delay: 250.ms).slideX(begin: 0.1),
+                              _buildGlassCard(
+                                theme: theme,
+                                child: ThemeRegion.auto(
+                                  id: "widget_config_constructor_screen_13",
+                                  label:
+                                      "Column · config_constructor_screen.dart",
+                                  child: Column(
+                                    children: [
+                                      _buildDropdown(
+                                        'TLS Тип',
+                                        ['none', 'tls', 'reality'],
+                                        selectedTls,
+                                        (v) => setState(() => selectedTls = v!),
+                                        theme,
+                                      ),
+
+                                      if (selectedTls != 'none') ...[
+                                        const Divider(
+                                          color: Colors.white10,
+                                          height: 1,
+                                        ),
+                                        _buildInput(
+                                          'SNI (Server Name)',
+                                          'yahoo.com',
+                                          theme,
+                                          controller: _sniCtrl,
+                                        ),
+                                        const Divider(
+                                          color: Colors.white10,
+                                          height: 1,
+                                        ),
+                                        _buildDropdown(
+                                          'TLS Fingerprint',
+                                          [
+                                            'chrome',
+                                            'firefox',
+                                            'ios',
+                                            'random',
+                                          ],
+                                          _normalizedFingerprint,
+                                          (v) =>
+                                              setState(() => _fpCtrl.text = v!),
+                                          theme,
+                                        ),
+                                      ],
+
+                                      if (selectedTls == 'reality') ...[
+                                        const Divider(
+                                          color: Colors.white10,
+                                          height: 1,
+                                        ),
+                                        _buildInput(
+                                          'Public Key',
+                                          'pbk_key_here',
+                                          theme,
+                                          controller: _pbkCtrl,
+                                        ),
+                                        const Divider(
+                                          color: Colors.white10,
+                                          height: 1,
+                                        ),
+                                        // ТЕПЕРЬ СВЯЗАНО С КОНТРОЛЛЕРАМИ
+                                        _buildInput(
+                                          'Short ID',
+                                          'short_id_here',
+                                          theme,
+                                          controller: _sidCtrl,
+                                        ),
+                                        const Divider(
+                                          color: Colors.white10,
+                                          height: 1,
+                                        ),
+                                        _buildInput(
+                                          'Spider X',
+                                          '/',
+                                          theme,
+                                          controller: _spxCtrl,
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              ).animate().fade(delay: 250.ms).slideX(begin: 0.1),
+                            ],
 
                             const SizedBox(height: 50),
                           ],
@@ -619,7 +663,34 @@ class _ConfigConstructorScreenState
         ? 'Manual $selectedProtocol'
         : _nameCtrl.text.trim();
     final address = _addrCtrl.text.trim();
-    final port = int.tryParse(_portCtrl.text.trim()) ?? 443;
+    final portText = _portCtrl.text.trim();
+    final forward = _forwardProtocol;
+    if (forward != null) {
+      try {
+        final config = ForwardProxyConfig(
+          kind: forward,
+          name: name,
+          address: address.startsWith('[') && address.endsWith(']')
+              ? address.substring(1, address.length - 1)
+              : address,
+          port: portText.isEmpty
+              ? forward.defaultPort
+              : int.tryParse(portText) ?? 0,
+          username: _usernameCtrl.text,
+          password: _proxyPasswordCtrl.text,
+        );
+        config.rawJsonOverride = widget.initialConfig?.rawJsonOverride;
+        Navigator.pop(context, config);
+      } on FormatException catch (error) {
+        CustomNotification.show(
+          context,
+          AppLocalizations.text(context, error.message),
+          isError: true,
+        );
+      }
+      return;
+    }
+    final port = int.tryParse(portText) ?? 443;
     final secret = _uuidCtrl.text.trim();
     final security = selectedTls == 'none' ? 'none' : selectedTls;
     final fingerprint = _normalizedFingerprint;
@@ -736,6 +807,7 @@ class _ConfigConstructorScreenState
     String hint,
     ThemeConfig theme, {
     bool isNumber = false,
+    bool obscureText = false,
     TextEditingController? controller,
   }) {
     return Padding(
@@ -766,6 +838,7 @@ class _ConfigConstructorScreenState
                 label: "TextField · config_constructor_screen.dart",
                 child: TextField(
                   controller: controller,
+                  obscureText: obscureText,
                   keyboardType: isNumber
                       ? TextInputType.number
                       : TextInputType.text,

@@ -151,12 +151,14 @@ class MainActivity : FlutterActivity() {
             config: String,
             coreType: String,
             corePath: String?,
+            splitTunnel: Boolean,
         ): String {
             sendNativeLog("TILE", "Starting saved $coreType configuration")
             return try {
+                val protectedConfig = LocalProxyAccess.protect(config, coreType, splitTunnel)
                 if (!corePath.isNullOrBlank() && File(corePath).exists()) {
                     val configFile = File(context.cacheDir, "config_${coreType.lowercase()}.json")
-                    configFile.writeText(config)
+                    configFile.writeText(protectedConfig)
                     val args = if (coreType == "SINGBOX") {
                         listOf("run", "-c", configFile.absolutePath)
                     } else {
@@ -170,8 +172,8 @@ class MainActivity : FlutterActivity() {
                     error
                 } else {
                     val error = when (coreType) {
-                        "SINGBOX" -> LibSingBox.start(config)
-                        else -> LibXray.start(config)
+                        "SINGBOX" -> LibSingBox.start(protectedConfig)
+                        else -> LibXray.start(protectedConfig)
                     }
                     if (error.isEmpty()) {
                         activeCoreType = coreType
@@ -332,7 +334,7 @@ class MainActivity : FlutterActivity() {
         val fileName = (displayName ?: uri.lastPathSegment.orEmpty())
             .substringAfterLast('/')
             .lowercase()
-        if (fileName.endsWith(".nlt") || fileName.endsWith(".json") || fileName.endsWith(".conf")) {
+        if (fileName.endsWith(".nlt") || fileName.endsWith(".json") || fileName.endsWith(".conf") || fileName.endsWith(".txt")) {
             return try {
                 val stream = contentResolver.openInputStream(uri) ?: return null
                 val bytes = stream.use { input ->
@@ -932,6 +934,17 @@ class MainActivity : FlutterActivity() {
                         }.start()
                     }
                 }
+                "getLocalProxyCredentials" -> result.success(LocalProxyAccess.credentials)
+                "getAppBuild" -> {
+                    val info = packageManager.getPackageInfo(packageName, 0)
+                    val abis = if (android.os.Process.is64Bit()) android.os.Build.SUPPORTED_64_BIT_ABIS else android.os.Build.SUPPORTED_32_BIT_ABIS
+                    result.success(mapOf(
+                        "version" to info.versionName,
+                        "code" to BuildConfig.RELEASE_BUILD_NUMBER,
+                        "abis" to abis.toList(),
+                        "flavor" to BuildConfig.FLAVOR,
+                    ))
+                }
                 "openExternalUrl" -> {
                     val url = call.arguments as? String
                         ?: (call.arguments as? Map<*, *>)?.get("url") as? String
@@ -1130,7 +1143,6 @@ class MainActivity : FlutterActivity() {
                     val timeoutSeconds = (call.argument<Int>("timeoutSeconds") ?: 45)
                         .coerceIn(1, 90)
                     val requestId = call.argument<String>("requestId")
-                    val proxyPort = call.argument<Int>("proxyPort")
                     if (tool == null || tool !in setOf("ping", "curl") || host.isNullOrBlank()) {
                         result.error("INVALID_DIAGNOSTIC", "Invalid tool or target", null)
                         return@setMethodCallHandler
@@ -1143,13 +1155,13 @@ class MainActivity : FlutterActivity() {
                             command.addAll(args.take(128))
                             if (tool == "curl") {
                                 command.addAll(listOf("--silent", "--show-error", "--proto", "=http,https", "--proto-redir", "=http,https"))
-                                if (proxyPort != null) command.addAll(listOf("--proxy", "http://127.0.0.1:$proxyPort", "--noproxy", ""))
                                 command.add("--url")
                             }
                             command.add(host)
                             val process = ProcessBuilder(command)
                                 .redirectErrorStream(true)
                                 .start()
+                            process.outputStream.close()
                             val output = StringBuilder()
                             val outputReader = Thread {
                                 runCatching {
@@ -1217,7 +1229,13 @@ class MainActivity : FlutterActivity() {
         sendNativeLog("CORE", "Starting ${if (isTest) "Test " else ""}VPN (Target Core: $coreType)...")
         Log.d("MainActivity", "Config length: ${config.length}")
 
-        return tryRunCore(coreType, config, isTest)
+        return try {
+            val splitTunnel = isTest || getSharedPreferences("quick_tile_vpn", MODE_PRIVATE)
+                .getBoolean("perAppEnabled", false)
+            tryRunCore(coreType, LocalProxyAccess.protect(config, coreType, splitTunnel), isTest)
+        } catch (error: org.json.JSONException) {
+            "Invalid core configuration"
+        }
     }
 
     private fun tryRunCore(type: String, config: String, isTest: Boolean = false): String {

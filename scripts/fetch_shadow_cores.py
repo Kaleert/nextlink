@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Fetch pinned Android arm64 Shadow cores from public upstream releases.
+"""Fetch pinned Android Shadow cores from public upstream releases.
 
 sing-box/AWG are authenticated by the manifest's SHA-256 and byte length.
 Xray is pinned to a release tag, but not a cryptographic digest. For stricter
-reproducibility provide NEXTLINK_XRAY_SHA256 (ZIP hash) as CI env/variable.
+reproducibility provide the ABI-specific Xray ZIP hash as a CI variable.
 """
+import argparse
 import hashlib
 import io
 import json
@@ -16,11 +17,13 @@ import urllib.request
 import zipfile
 import time
 
-ABI = 'arm64-v8a'
+XRAY_ASSETS = {
+    'arm64-v8a': ('arm64-v8a', 183, 'NEXTLINK_XRAY_SHA256'),
+    'x86_64': ('amd64', 62, 'NEXTLINK_XRAY_X86_64_SHA256'),
+}
 TAG = os.environ.get('NEXTLINK_CORES_TAG', 'cores-v1')
 XRAY_VERSION = os.environ.get('NEXTLINK_XRAY_VERSION', 'v26.10.31')
 BASE = f'https://github.com/Kaleert/nextlink-cores/releases/download/{TAG}/'
-DEST = Path('dist/shadow/android') / ABI
 RULE_DEST = Path('dist/shadow')
 
 
@@ -43,17 +46,18 @@ def fetch(url: str, max_bytes: int = 100_000_000, min_bytes: int = 1024) -> byte
     raise RuntimeError(f'Failed downloading {url}: {error}')
 
 
-def elf_arm64(data: bytes, name: str) -> None:
+def verify_elf(data: bytes, name: str, abi: str) -> None:
     if len(data) < 1024 or data[:4] != b'\x7fELF':
         raise ValueError(f'{name}: not ELF')
-    if data[4] != 2 or data[5] != 1 or struct.unpack_from('<H', data, 18)[0] != 183:
-        raise ValueError(f'{name}: expected 64-bit little-endian AArch64 ELF')
+    machine = XRAY_ASSETS[abi][1]
+    if data[4] != 2 or data[5] != 1 or struct.unpack_from('<H', data, 18)[0] != machine:
+        raise ValueError(f'{name}: expected 64-bit little-endian {abi} ELF')
 
 
-def manifest_core(manifest_name: str, target: str) -> None:
+def manifest_core(manifest_name: str, target: str, abi: str, dest: Path) -> None:
     payload = json.loads(fetch(BASE + manifest_name, max_bytes=1_000_000, min_bytes=2))
     files = payload['files']
-    entry = files[ABI]
+    entry = files[abi]
     filename = entry['file']
     if not isinstance(filename, str) or '/' in filename or '\\' in filename or filename in ('.', '..'):
         raise ValueError('Unsafe manifest path')
@@ -63,26 +67,31 @@ def manifest_core(manifest_name: str, target: str) -> None:
     binary = fetch(BASE + filename)
     if len(binary) != expected_size or hashlib.sha256(binary).hexdigest().lower() != expected_hash.lower():
         raise ValueError(f'{manifest_name}: checksum/size mismatch')
-    elf_arm64(binary, target)
-    (DEST / target).write_bytes(binary)
+    verify_elf(binary, target, abi)
+    (dest / target).write_bytes(binary)
     print(f'{target}: verified SHA-256 {expected_hash}')
 
 
 def main() -> None:
-    DEST.mkdir(parents=True, exist_ok=True)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('abi', nargs='?', default='arm64-v8a', choices=XRAY_ASSETS)
+    abi = parser.parse_args().abi
+    dest = RULE_DEST / 'android' / abi
+    dest.mkdir(parents=True, exist_ok=True)
     RULE_DEST.mkdir(parents=True, exist_ok=True)
-    manifest_core('singbox-manifest.json', 'libsingbox.so')
-    manifest_core('awg-manifest.json', 'libawg.so')
+    manifest_core('singbox-manifest.json', 'libsingbox.so', abi, dest)
+    manifest_core('awg-manifest.json', 'libawg.so', abi, dest)
 
-    url = f'https://github.com/XTLS/Xray-core/releases/download/{XRAY_VERSION}/Xray-android-arm64-v8a.zip'
+    xray_arch, _, checksum_var = XRAY_ASSETS[abi]
+    url = f'https://github.com/XTLS/Xray-core/releases/download/{XRAY_VERSION}/Xray-android-{xray_arch}.zip'
     archive = fetch(url)
-    expected = os.environ.get('NEXTLINK_XRAY_SHA256', '').strip().lower()
+    expected = os.environ.get(checksum_var, '').strip().lower()
     if expected and hashlib.sha256(archive).hexdigest() != expected:
         raise ValueError('Xray ZIP SHA-256 mismatch')
     with zipfile.ZipFile(io.BytesIO(archive)) as z:
         binary = z.read('xray')
-    elf_arm64(binary, 'libxray.so')
-    (DEST / 'libxray.so').write_bytes(binary)
+    verify_elf(binary, 'libxray.so', abi)
+    (dest / 'libxray.so').write_bytes(binary)
     print(f'libxray.so: {XRAY_VERSION} (ZIP sha256 {hashlib.sha256(archive).hexdigest()})')
 
     base = 'https://cdn.jsdelivr.net/gh/Loyalsoldier/v2ray-rules-dat@release/'
@@ -90,7 +99,7 @@ def main() -> None:
         data = fetch(base + name)
         (RULE_DEST / name).write_bytes(data)
         print(f'{name}: sha256 {hashlib.sha256(data).hexdigest()}')
-    print('Prepared:', DEST)
+    print('Prepared:', dest)
 
 
 if __name__ == '__main__':

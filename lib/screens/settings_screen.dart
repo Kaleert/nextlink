@@ -1,6 +1,7 @@
 import '../shared/widgets/theme_region.dart';
 
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -14,6 +15,8 @@ import '../core/providers/settings_provider.dart';
 import '../core/providers/core_manager_provider.dart';
 import '../core/providers/logger_provider.dart';
 import '../core/utils/log_files.dart';
+import '../core/utils/app_update_checker.dart';
+import '../shared/widgets/app_update_dialog.dart';
 import '../shared/widgets/glass_input_dialog.dart';
 import '../shared/widgets/glass_alert_dialog.dart';
 import '../shared/widgets/animated_background.dart';
@@ -36,6 +39,52 @@ class SettingsScreen extends ConsumerStatefulWidget {
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   int _versionClickCount = 0;
   bool _showSecrets = false;
+
+  bool _checkingAppUpdate = false;
+  String? _appVersion;
+
+  @override
+  void initState() {
+    super.initState();
+    if (Platform.isAndroid) unawaited(_loadAppVersion());
+  }
+
+  Future<void> _loadAppVersion() async {
+    try {
+      final build = await AppBuild.installed();
+      if (mounted) setState(() => _appVersion = build.displayVersion);
+    } catch (_) {}
+  }
+
+  Future<void> _checkAppUpdate() async {
+    if (_checkingAppUpdate) return;
+    setState(() => _checkingAppUpdate = true);
+    try {
+      final update = await AppUpdateChecker.check();
+      if (!mounted) return;
+      if (update == null) {
+        CustomNotification.show(
+          context,
+          AppLocalizations.text(context, 'Обновлений NextLink нет'),
+        );
+      } else {
+        await showAppUpdateDialog(context, update);
+      }
+    } catch (_) {
+      if (mounted) {
+        CustomNotification.show(
+          context,
+          AppLocalizations.text(
+            context,
+            'Не удалось проверить обновления NextLink',
+          ),
+          isError: true,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _checkingAppUpdate = false);
+    }
+  }
 
   Future<void> _openInfoUrl(String url) async {
     try {
@@ -1911,6 +1960,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                   icon: Icons.school_outlined,
                                   onTap: () => ClientTour.show(context),
                                 ),
+                                if (Platform.isAndroid)
+                                  _buildMenuTile(
+                                    title: AppLocalizations.text(
+                                      context,
+                                      'Проверить обновления',
+                                    ),
+                                    subtitle: _checkingAppUpdate
+                                        ? AppLocalizations.text(
+                                            context,
+                                            'Проверяю обновления…',
+                                          )
+                                        : 'GitHub Releases',
+                                    icon: Icons.system_update_alt_rounded,
+                                    onTap: _checkAppUpdate,
+                                  ),
                                 _buildUrlSchemeList(),
                               ],
                             ).animate().fade(delay: 575.ms).slideY(begin: 0.1),
@@ -2034,7 +2098,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                       id: "widget_settings_screen_51",
                                       label: "Text · settings_screen.dart",
                                       child: Text(
-                                        'NextLink v1.0.0-beta+4${_showSecrets ? loc.translate('developer_tag') : ""}',
+                                        'NextLink${_appVersion == null ? '' : ' v$_appVersion'}${_showSecrets ? loc.translate('developer_tag') : ""}',
                                         style: const TextStyle(
                                           fontSize: 12,
                                           color: Colors.white,

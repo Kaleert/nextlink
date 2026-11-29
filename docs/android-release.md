@@ -1,6 +1,6 @@
 # Android-релизы: Original и Shadow
 
-> Руководство для сопровождающих. Текущий автоматизированный релиз: **Android ARM64**. Linux не участвует.
+> Руководство для сопровождающих Android-релизов. Original собирается для ARM64, ARM32 и x86_64, Shadow для ARM64 и x86_64.
 
 Сборка Linux не входит в текущий CI и не блокирует выпуск Android.
 
@@ -11,7 +11,7 @@
 - `releases/1.0.0-beta+4/NextLink-arm64-v8a.apk` (Original)
 - `releases/1.0.0-beta+4/NextLink-arm64-v8a-s.apk` (Shadow)
 
-Other architectures are deliberately disabled in CI until their binaries are available and tested.
+For other supported ABIs the filename uses the ABI in place of `arm64-v8a`. Shadow requires compatible binaries for all three cores. See [CI and Shadow core sources](ci-shadow.md).
 
 ## Подпись: создать ключ один раз
 
@@ -72,9 +72,9 @@ When replacing the seed archive, verify binary provenance and checksums separate
 
 ## CI и публикация
 
-- `main` / pull request: static analysis, offline Dart tests, Python packaging tests, debug Original APK.
-- `workflow_dispatch`: builds signed Original; enable **build_shadow** to also build Shadow from `nextlink-shadow-seeds`.
-- Push tag `v1.0.0-beta+4`: build both signed variants, verify contents, publish GitHub prerelease with APKs and SHA-256 sums.
+- `master` / pull request: static analysis, offline Dart tests, Python packaging tests, debug Original APK.
+- `workflow_dispatch`: builds signed Original for all three ABIs. Enable **build_shadow** to build both supported Shadow APKs from the pinned core sources.
+- Version tags build and publish the supported signed APKs and SHA-256 sums. A tag with a prerelease suffix publishes as a GitHub prerelease.
 
 Run locally:
 

@@ -114,7 +114,7 @@ class VpnTunnelService : VpnService() {
                     isPaused = false
                     publishState()
                     val error = withContext(Dispatchers.IO) {
-                        MainActivity.startSavedNativeCore(this@VpnTunnelService, target.getString("config"), target.getString("coreType"), target.optString("corePath").takeIf { it.isNotBlank() })
+                        MainActivity.startSavedNativeCore(this@VpnTunnelService, target.getString("config"), target.getString("coreType"), target.optString("corePath").takeIf { it.isNotBlank() }, tunnel.optBoolean("perAppEnabled"))
                     }
                     if (error.isNotEmpty()) throw IllegalStateException(error)
                     val rules = HashMap<String, String>()
@@ -196,7 +196,7 @@ class VpnTunnelService : VpnService() {
             lastIntent = savedIntent
             serverName = savedIntent.getStringExtra("serverName") ?: "NextLink"
             updateNotification(lastSpeed, lastPing)
-            val startError = MainActivity.startSavedNativeCore(this, savedConfig, coreType, corePath)
+            val startError = MainActivity.startSavedNativeCore(this, savedConfig, coreType, corePath, prefs.getBoolean("perAppEnabled", false))
             if (startError.isNotEmpty()) {
                 MainActivity.sendNativeLog("TILE", "Could not start saved VPN: $startError")
                 stopVpn()
@@ -614,7 +614,7 @@ class VpnTunnelService : VpnService() {
                     // 2. ИСПРАВЛЯЕМ TUN2SOCKS
                     // Добавляем параметр, который отключает IPv6 на уровне самого tun2socks,
                     // если он отключен в UI. Это спасет от SocketException!
-                    val t2sConfig = "socks5://127.0.0.1:$socksPort"
+                    val t2sConfig = "socks5://${LocalProxyAccess.credentials}@127.0.0.1:$socksPort"
 
                     // Если у тебя в t2swrapper есть параметр для отключения IPv6, передай его сюда.
                     // Если нет - ничего страшного, отключения в builder'е обычно хватает для ТГ.

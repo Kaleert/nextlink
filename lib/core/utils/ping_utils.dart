@@ -1,8 +1,6 @@
-import 'core_binary_paths.dart';
-
-import 'dart:io';
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
@@ -12,6 +10,8 @@ import '../providers/settings_provider.dart';
 import '../providers/rules_provider.dart';
 import '../providers/chains_provider.dart';
 import '../engine/config_builder.dart';
+import 'core_binary_paths.dart';
+import 'local_proxy_access.dart';
 
 class PingResult {
   final int latencyMs;
@@ -53,7 +53,6 @@ class PingUtils {
     int probeCount = 1,
     bool captureBody = true,
     bool allowBadCertificate = false,
-    Future<HttpProbeResult> Function(int proxyPort)? withReadyProxy,
     void Function(String chunk)? onBodyChunk,
     void Function(int statusCode, Map<String, String> headers)?
     onResponseHeaders,
@@ -123,15 +122,13 @@ class PingUtils {
         }
       }
       if (!proxyReady) throw Exception('Тестовое ядро не открыло HTTP-порт');
-      if (withReadyProxy != null) return await withReadyProxy(proxyPort);
 
-      final client = HttpClient()
-        ..connectionTimeout = timeout
-        ..findProxy = (_) => 'PROXY 127.0.0.1:$proxyPort';
+      final client = HttpClient()..connectionTimeout = timeout;
       if (allowBadCertificate) {
         client.badCertificateCallback = (_certificate, _host, _port) => true;
       }
       try {
+        await useLocalHttpProxy(client, proxyPort);
         final samples = <int>[];
         var statusCode = 0;
         var responseBody = '';
@@ -406,7 +403,7 @@ class PingUtils {
           ? targetUrl!.trim()
           : settings.pingUrl.isNotEmpty
           ? settings.pingUrl
-          : 'http://www.gstatic.com/generate_204';
+          : SettingsState.defaultPingUrl;
 
       int latency = -1;
       String? errorMsg;
@@ -420,11 +417,11 @@ class PingUtils {
 
         final client = HttpClient();
         client.connectionTimeout = timeout;
-        client.findProxy = (uri) => "PROXY 127.0.0.1:$testHttpPort";
 
         onProbeStart?.call();
         final sw = Stopwatch()..start();
         try {
+          await useLocalHttpProxy(client, testHttpPort);
           final req = await client.getUrl(Uri.parse(pingUrl)).timeout(timeout);
           req.followRedirects = true;
           req.maxRedirects = redirectLimit.clamp(0, 50);

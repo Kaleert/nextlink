@@ -11,7 +11,7 @@ func StartVpn(fd int32, proxy string) error {
 	key := &engine.Key{
 		Device:   fmt.Sprintf("fd://%d", fd),
 		Proxy:    proxy,
-		LogLevel: "debug",
+		LogLevel: "warn",
 	}
 
 	engine.Insert(key)

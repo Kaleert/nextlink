@@ -38,6 +38,9 @@ import 'screens/chains_screen.dart';
 import 'screens/rules_screen.dart';
 import 'screens/apps_screen.dart';
 import 'screens/settings_screen.dart';
+import 'core/utils/app_update_checker.dart';
+import 'shared/widgets/app_update_dialog.dart';
+import 'shared/widgets/proxy_import_protocol_dialog.dart';
 import 'screens/client_tour_screen.dart';
 import 'screens/statistics_screen.dart';
 import 'screens/profiles_screen.dart';
@@ -55,6 +58,7 @@ import 'core/providers/logger_provider.dart';
 import 'core/providers/core_manager_provider.dart';
 import 'core/providers/profiles_provider.dart';
 import 'core/utils/ping_utils.dart';
+import 'core/utils/local_proxy_access.dart';
 import 'core/utils/vpn_readiness.dart';
 import 'shared/widgets/adaptive_home_header.dart';
 import 'shared/widgets/tour_anchor.dart';
@@ -512,7 +516,7 @@ class VpnNotifier extends StateNotifier<VpnStateData> {
     final uri = Uri.tryParse(url);
     if (uri == null || uri.scheme.isEmpty)
       throw const FormatException('Некорректная ссылка');
-    if (uri.scheme == 'http' || uri.scheme == 'https') {
+    if (ProxyParser.isSubscriptionLink(url)) {
       await _notifyImport('Добавляю подписку…');
       final name = await ref
           .read(subscriptionProvider.notifier)
@@ -635,12 +639,21 @@ class VpnNotifier extends StateNotifier<VpnStateData> {
 
   Future<void> _importConfigText(String content) async {
     final trimmed = content.replaceFirst('\uFEFF', '').trim();
-    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    if (ProxyParser.isSubscriptionLink(trimmed)) {
       await _importFromUrl(trimmed);
       return;
     }
     await _notifyImport('Импортирую конфигурации…');
-    final configs = ProxyParser.parseSubscription(trimmed);
+    final needsProtocol = ProxyParser.hasSchemeLessProxies(trimmed);
+    final context = appNavigatorKey.currentContext;
+    final protocol = needsProtocol && context != null
+        ? await chooseProxyImportProtocol(context)
+        : null;
+    if (!mounted || (needsProtocol && protocol == null)) return;
+    final configs = ProxyParser.parseSubscription(
+      trimmed,
+      bareProxyProtocol: protocol,
+    );
     if (configs.isEmpty)
       throw const FormatException('Нет поддерживаемых конфигураций VPN');
     final count = await ref
@@ -923,6 +936,17 @@ class VpnNotifier extends StateNotifier<VpnStateData> {
     bool isTestCore = false,
   }) async {
     final port = customPort ?? settings.httpPort;
+    final configuredProbe = Uri.tryParse(settings.pingUrl.trim());
+    final probe =
+        configuredProbe != null &&
+            configuredProbe.host.isNotEmpty &&
+            (configuredProbe.scheme == 'https' ||
+                configuredProbe.scheme == 'http')
+        ? configuredProbe
+        : Uri.parse(SettingsState.defaultPingUrl);
+    final fallback = probe.toString() == SettingsState.defaultPingUrl
+        ? Uri.parse('https://www.google.com/generate_204')
+        : probe;
     AppLogger.log(
       ref,
       'TUN',
@@ -982,10 +1006,11 @@ class VpnNotifier extends StateNotifier<VpnStateData> {
       try {
         client = HttpClient();
         client.connectionTimeout = const Duration(seconds: 3);
-        client.findProxy = (uri) => "PROXY 127.0.0.1:$port";
+        await useLocalHttpProxy(client, port);
 
+        final target = i.isEven ? probe : fallback;
         final request = await client
-            .getUrl(Uri.parse('http://www.gstatic.com/generate_204'))
+            .getUrl(target)
             .timeout(const Duration(seconds: 3));
         final response = await request.close().timeout(
           const Duration(seconds: 3),
@@ -995,6 +1020,11 @@ class VpnNotifier extends StateNotifier<VpnStateData> {
           isConnected = true;
           break;
         }
+        AppLogger.log(
+          ref,
+          'NETWORK',
+          'Connectivity check at ${target.host}: HTTP ${response.statusCode}',
+        );
       } catch (e) {
         AppLogger.log(ref, 'NETWORK', 'Attempt ${i + 1} failed: $e');
       } finally {
@@ -2173,8 +2203,6 @@ class IpInfoNotifier extends StateNotifier<IpInfoState> {
       isLoading: true,
     );
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 4);
-    if (proxyPort != null)
-      client.findProxy = (_) => 'PROXY 127.0.0.1:$proxyPort';
     Future<Map<String, dynamic>> get(String url) async {
       final req = await client
           .getUrl(Uri.parse(url))
@@ -2193,6 +2221,7 @@ class IpInfoNotifier extends StateNotifier<IpInfoState> {
     }
 
     try {
+      if (proxyPort != null) await useLocalHttpProxy(client, proxyPort);
       final data = await get('https://api.ipify.org?format=json');
       final ip = '${data['ip'] ?? ''}';
       if (ip.isEmpty) throw const FormatException('Empty IP');
@@ -2273,7 +2302,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     WidgetsBinding.instance.addObserver(this);
     ThemeActionRegistry.run = _runThemeAction;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      unawaited(_showFirstRunHelp());
+      unawaited(_showFirstRunHelp().then((_) => _checkAppUpdateAtStartup()));
       _refreshHomeIp();
       unawaited(_runStartupActions());
       _systemInfoTimer = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -2299,6 +2328,32 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     await ClientTour.maybeShow(context);
     if (mounted && ModalRoute.of(context)?.isCurrent != false)
       _checkAndShowBatteryDialog();
+  }
+
+  Future<void> _checkAppUpdateAtStartup() async {
+    if (!Platform.isAndroid || !mounted) return;
+    try {
+      final update = await AppUpdateChecker.check(automatic: true);
+      if (!mounted || update == null) return;
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            AppLocalizations.text(
+              context,
+              'Доступен NextLink {0}',
+              args: [update.version],
+            ),
+          ),
+          action: SnackBarAction(
+            label: AppLocalizations.text(context, 'Подробнее'),
+            onPressed: () {
+              if (mounted) unawaited(showAppUpdateDialog(context, update));
+            },
+          ),
+        ),
+      );
+    } catch (_) {}
   }
 
   Future<void> _runStartupActions() async {

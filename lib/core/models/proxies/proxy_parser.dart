@@ -8,6 +8,7 @@ import 'trojan_config.dart';
 import 'ss_config.dart';
 import 'custom_config.dart';
 import 'wireguard_config.dart';
+import 'forward_proxy_config.dart';
 
 class ProxyParser {
   static ProxyConfig parse(String link) {
@@ -22,8 +23,13 @@ class ProxyParser {
 
     if (cleanLink.startsWith('{')) {
       return _parseJsonConfig(
-        Map<String, dynamic>.from(jsonDecode(cleanLink) as Map),
+        Map<String, dynamic>.from(_decodeJson(cleanLink) as Map),
       );
+    }
+
+    final forwardProtocol = ForwardProxyConfig.protocolForLink(cleanLink);
+    if (forwardProtocol != null) {
+      return ForwardProxyConfig.parseUri(cleanLink, forwardProtocol);
     }
 
     final lowerLink = cleanLink.toLowerCase();
@@ -38,13 +44,22 @@ class ProxyParser {
     if (lowerLink.startsWith('ss://'))
       return ShadowsocksConfig.parseUri(cleanLink);
 
-    String errText = cleanLink.length > 20
-        ? '${cleanLink.substring(0, 20)}...'
-        : cleanLink;
-    throw FormatException('Неизвестный формат: $errText');
+    throw const FormatException('Неизвестный формат конфигурации');
   }
 
-  static List<ProxyConfig> parseSubscription(String rawSubData) {
+  static bool isSubscriptionLink(String text) {
+    final uri = Uri.tryParse(text);
+    return uri != null &&
+        (uri.scheme == 'http' || uri.scheme == 'https') &&
+        uri.host.isNotEmpty &&
+        !text.contains(RegExp(r'\s')) &&
+        !ForwardProxyConfig.isExplicitHttpProxyLink(text, uri);
+  }
+
+  static List<ProxyConfig> parseSubscription(
+    String rawSubData, {
+    ForwardProxyProtocol? bareProxyProtocol,
+  }) {
     final List<ProxyConfig> servers = [];
     String decodedText = rawSubData.replaceFirst('\uFEFF', '').trim();
     if (decodedText.toLowerCase().startsWith('[interface]')) {
@@ -66,12 +81,30 @@ class ProxyParser {
 
     if (decodedText.toLowerCase().startsWith('[interface]'))
       return [WireGuardConfig.parse(decodedText)];
-    if (decodedText.startsWith('{') || decodedText.startsWith('[')) {
-      final parsedJson = jsonDecode(decodedText);
+    if (decodedText.startsWith('{') ||
+        (decodedText.startsWith('[') &&
+            ForwardProxyConfig.withoutScheme(
+                  decodedText.split('\n').first.trim(),
+                ) ==
+                null)) {
+      final parsedJson = _decodeJson(decodedText);
 
       if (parsedJson is List) {
         for (var item in parsedJson) {
           if (item is Map && _isServiceOutbound(item)) continue;
+          if (item is Map && item['protocol'] is Map) {
+            final protocols = item['protocol'] as Map;
+            final links = ['http', 'socks']
+                .map((key) => protocols[key])
+                .whereType<Map>()
+                .map((entry) => entry['build_connection'])
+                .whereType<String>()
+                .toList();
+            if (links.isNotEmpty) {
+              servers.addAll(links.map(parse));
+              continue;
+            }
+          }
           servers.add(_parseJsonConfig(Map<String, dynamic>.from(item as Map)));
         }
         return servers;
@@ -100,15 +133,46 @@ class ProxyParser {
 
     final lines = decodedText.split(RegExp(r'\r?\n'));
     for (var line in lines) {
-      if (line.trim().isEmpty) continue;
+      final entry = line.trim();
+      if (entry.isEmpty) continue;
+      final authority = ForwardProxyConfig.withoutScheme(entry);
+      if (authority != null && bareProxyProtocol != null) {
+        servers.add(
+          ForwardProxyConfig.parseUri(
+            '${bareProxyProtocol.scheme}://$authority',
+            bareProxyProtocol,
+          ),
+        );
+        continue;
+      }
       try {
-        servers.add(parse(line));
-      } catch (e) {
-        print('Ignored invalid subscription entry');
+        servers.add(parse(entry));
+      } catch (_) {
+        if (ForwardProxyConfig.protocolForLink(entry) != null &&
+            lines.length == 1)
+          rethrow;
       }
     }
 
     return servers;
+  }
+
+  static bool hasSchemeLessProxies(String text) => text
+      .split(RegExp(r'\r?\n'))
+      .any((line) => ForwardProxyConfig.withoutScheme(line.trim()) != null);
+
+  static dynamic _decodeJson(String text) {
+    // Telegram can insert non-breaking spaces in indentation. Keep quoted
+    // text byte-for-byte intact, including credentials and escaped quotes.
+    final cleaned = text.replaceAllMapped(
+      RegExp(r'"(?:[^"\\]|\\[\s\S])*"|[\u00A0\u2007\u202F\uFEFF]'),
+      (match) => match[0]!.startsWith('"') ? match[0]! : ' ',
+    );
+    try {
+      return jsonDecode(cleaned);
+    } on FormatException {
+      throw const FormatException('Некорректный JSON конфигурации.');
+    }
   }
 
   static bool _isServiceOutbound(Map map) => const {
@@ -153,7 +217,36 @@ class ProxyParser {
       'urltest',
     ].contains(kind)) {
       throw const FormatException(
-        'JSON не содержит поддерживаемой конфигурации VPN. Для WARP нужны приватный ключ, адрес туннеля и Peer с Endpoint.',
+        'JSON не содержит поддерживаемой конфигурации.',
+      );
+    }
+    if ((kind == 'socks' || kind == 'http') &&
+        map['server'] is String &&
+        map['server_port'] != null &&
+        map.keys.every(
+          const {
+            'type',
+            'tag',
+            'remarks',
+            'name',
+            'server',
+            'server_port',
+            'version',
+            'username',
+            'password',
+          }.contains,
+        ) &&
+        (kind != 'socks' || ['5', null].contains(map['version']?.toString()))) {
+      return ForwardProxyConfig(
+        kind: kind == 'socks'
+            ? ForwardProxyProtocol.socks5
+            : ForwardProxyProtocol.http,
+        name: (map['remarks'] ?? map['name'] ?? map['tag'] ?? map['server'])
+            .toString(),
+        address: map['server'] as String,
+        port: int.tryParse(map['server_port'].toString()) ?? 0,
+        username: map['username']?.toString() ?? '',
+        password: map['password']?.toString() ?? '',
       );
     }
     return CustomConfig.parseJson(jsonEncode(map));
